@@ -1,0 +1,13 @@
+# dependencies
+node_modules/
+
+# package tarballs / npm artifacts
+*.tgz
+npm-debug.log*
+.npm/
+
+# logs
+*.log
+
+# macOS
+.DS_Store

@@ -1,0 +1,5 @@
+# dsh-plugin-archive-manager 组合补丁层
+# 把本包挂载为 web profile 的一个插件行（Host 半区 = lib/index.js，Client 半区 = lib/client.js）。
+- insert:
+    - id: dsh-plugin-archive-manager
+      name: 'dsh-plugin-archive-manager'

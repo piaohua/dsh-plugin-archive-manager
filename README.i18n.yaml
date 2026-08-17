@@ -1,0 +1,13 @@
+# dsh-plugin-archive-manager — README i18n manifest
+#
+# DSH 惯例：README.md（en）与 README.zh.md（zh）为同一份文档的两种语言版本。
+# 发布时保持两份同步更新即可；本清单只做索引与语言声明。
+
+title: dsh-plugin-archive-manager
+languages:
+  en:
+    file: README.md
+    label: English
+  zh:
+    file: README.zh.md
+    label: 中文

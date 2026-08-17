@@ -1,0 +1,13 @@
+/* dsh-plugin-archive-manager 私有样式（叠加在复刻的官方样式之上）。
+   官方样式用其内嵌的 hash 类名，见 rows.css / browser.css / picker.css；
+   这里只放本插件新增的视觉规则。 */
+
+/* 已归档会话的标题：比未归档更暗。 */
+.dsham-archivedTitle {
+  opacity: 0.55;
+}
+
+/* 已归档搜索结果标题同样暗化。 */
+.dsham-archivedResultTitle {
+  opacity: 0.55;
+}
