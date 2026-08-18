@@ -8,6 +8,16 @@ A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) Web 
 
 > 中文说明见 [README.zh.md](./README.zh.md)。
 
+## Screenshots
+
+**Filter group in the view options** — the workspace view options menu gains a **Filter** group with two independently checkable items: **Archived** and **Not archived** (default: Not archived checked). Check *Archived* to see archived sessions in place; uncheck *Not archived* to see archived sessions only.
+
+![Filter group in the view options — archived / not archived](screenshots/archived_options.png)
+
+**Unarchive from the row menu** — an archived session's row action becomes **Unarchive** (with a dedicated unarchive icon) instead of *Archive session*; one click restores the session durably, at its original position.
+
+![Unarchive row action on an archived session](screenshots/unarchive.png)
+
 ## Why this exists
 
 DSH already archives sessions (they disappear from every grouping surface), but the shipped UI has **no way to view or unarchive archived sessions** — the official `dsh-client-ui-workspace` README states: *"sessions can be archived, but archived sessions have no viewing or unarchive surface."* The underlying data model was built for unarchiving (an archived session keeps its workspace accounting slot; the registry comment says *"unarchiving restores its position"*), but no API or UI exists.
@@ -49,6 +59,10 @@ The plugin targets DSH `0.1.0-rc.x` (tested on `0.1.0-rc.6`).
 
 ```bash
 npx @deepseek-ai/dsh plugin --profile web add github:piaohua/dsh-plugin-archive-manager
+
+# or
+
+dsh plugin --profile web add github:piaohua/dsh-plugin-archive-manager
 ```
 
 ### From npm (once published)

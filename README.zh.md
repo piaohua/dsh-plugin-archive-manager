@@ -8,6 +8,16 @@
 
 English README: [README.md](./README.md)。
 
+## 截图
+
+**视图选项中的"筛选条件"组** —— 工作区视图选项菜单新增 **筛选条件** 组，含两个可**同时勾选**的项：**已归档** 与 **未归档**（默认勾选未归档）。勾选"已归档"即可原位看到已归档会话；不勾选"未归档"则只显示已归档会话。
+
+![视图选项中的筛选条件——已归档 / 未归档](screenshots/archived_options.png)
+
+**行菜单一键取消归档** —— 已归档会话的操作从"归档会话"变为"**取消归档**"（带专属图标），点击后持久化恢复会话，回到原位置。
+
+![已归档会话行操作：取消归档](screenshots/unarchive.png)
+
 ## 为什么需要它
 
 DSH 支持归档会话（归档后从所有分组视图消失），但官方界面**没有任何查看或取消归档的入口**——官方 `dsh-client-ui-workspace` README 原话：*"sessions can be archived, but archived sessions have no viewing or unarchive surface."* 底层数据模型其实为取消归档预留了位置（归档只把 session id 加入全局归档集合，工作区记账槽位不动，官方注释写明 *"unarchiving restores its position"*），只是缺 API 和 UI。本插件补上这一环。
@@ -47,6 +57,10 @@ DSH 官方客户端有一条规则：当前会话一旦归档就强制清空对�
 
 ```bash
 npx @deepseek-ai/dsh plugin --profile web add github:piaohua/dsh-plugin-archive-manager
+
+# or
+
+dsh plugin --profile web add github:piaohua/dsh-plugin-archive-manager
 ```
 
 ### 从 npm 安装（发布后）
