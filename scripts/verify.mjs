@@ -77,7 +77,7 @@ if (typeof clientExport === "string") {
 }
 
 // ---- docs ----
-for (const doc of ["README.md", "README.zh.md"]) {
+for (const doc of ["README.md", "README.en.md"]) {
   if (!existsSync(resolve(root, doc))) errors.push(`${doc} is missing`);
 }
 
