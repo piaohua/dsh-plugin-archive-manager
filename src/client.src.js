@@ -110,7 +110,10 @@ window.__ModuleLoader__.load({
 
     // ── 常量 ─────────────────────────────────────────────────────────────
     const NS = "workspace-archive-manager";
+    const STATE_URL = "/api/dsh-archive-manager/state";
     const UNARCHIVE_URL = "/api/dsh-archive-manager/unarchive";
+    const WORKSPACE_ARCHIVE_URL = "/api/dsh-archive-manager/workspace/archive";
+    const WORKSPACE_UNARCHIVE_URL = "/api/dsh-archive-manager/workspace/unarchive";
     const FLAT_SESSION_ORDER_KEY = "__flat_session_order__";
     const UNGROUPED_LABEL = "Ungrouped";
     const EXPAND_SLIDE_MS = 300;
@@ -345,20 +348,30 @@ window.__ModuleLoader__.load({
       };
     }
 
-    function deriveGroups(list, workspaces, archivedSessionIds, filter, view) {
+    function deriveGroups(list, workspaces, archivedSessionIds, archivedWorkspaceIds, filter, view) {
       const archived = new Set(archivedSessionIds);
+      const archivedWs = new Set(archivedWorkspaceIds);
       const expandedGroups = new Set(view.expandedGroups);
       const descendants = runtime.indexSubagentDescendants(list.byId);
       const currentGroup = list.current === undefined ? undefined : workspaces.find((w) => w.sessionIds.includes(list.current))?.workspaceId ?? "";
       const groups = [];
       for (const g of groupByWorkspace(list, workspaces, archived, filter, view.ungroupedOrder)) {
         const expanded = expandedGroups.has(g.key);
+        // 工作区级可见性：已归档工作区只在“显示已归档”时出现；未分组桶只要有
+        // 可见会话就出现。会话自身的归档状态与工作区归档相互独立。
+        const isUngrouped = g.workspaceId === undefined;
+        const wsArchived = !isUngrouped && archivedWs.has(g.workspaceId);
+        const visible = isUngrouped
+          ? g.sessions.length > 0
+          : (wsArchived && filter.showArchived) || (!wsArchived && filter.showUnarchived);
+        if (!visible) continue;
         groups.push({
           key: g.key,
           workspaceId: g.workspaceId,
           cwd: g.cwd,
           createdAt: g.createdAt,
           label: g.label,
+          archived: wsArchived,
           sessionCount: g.sessions.length,
           expanded,
           containsCurrent: g.key === currentGroup,
@@ -446,7 +459,9 @@ window.__ModuleLoader__.load({
             sessionOrderByAccount: legacy.sessionOrderByAccount ?? {},
             sessionUpdatedAtByAccount: legacy.sessionUpdatedAtByAccount ?? {},
             showArchived: false,
-            showUnarchived: true
+            showUnarchived: true,
+            // 工作区级归档集合（Host 持久化，启动/工作区变化时从 state 路由拉取）。
+            archivedWorkspaceIds: []
           };
         },
         persist: "dsh.workspace-archive-manager.view.v1",
@@ -454,6 +469,7 @@ window.__ModuleLoader__.load({
           setGroupBy: (draft, mode) => { draft.groupBy = mode; },
           setOrderBy: (draft, mode) => { draft.orderBy = mode; },
           setGroupExpanded: (draft, key, expanded) => { draft.groupExpansion[key] = expanded; },
+          setArchivedWorkspaceIds: (draft, ids) => { draft.archivedWorkspaceIds = ids; },
           retainAccountKeys: (draft, workspaceKeys) => {
             const retained = new Set(workspaceKeys);
             draft.groupExpansion = Object.fromEntries(Object.entries(draft.groupExpansion).filter(([key]) => retained.has(key)));
@@ -550,17 +566,20 @@ window.__ModuleLoader__.load({
       });
     }
 
-    function ProjectRowItem({ group, onToggle, onCreate, actions, drag, t }) {
+    function ProjectRowItem({ group, onToggle, onCreate, actions, drag, onWorkspaceArchive, onWorkspaceUnarchive, t }) {
       const row = group;
       const label = row.workspaceId === undefined ? t("group.ungrouped") : row.label;
       const active = group.expanded && group.containsCurrent;
       const [menuOpen, setMenuOpen] = React.useState(false);
       const workspaceMenuItems = [
         { id: "rename", label: t("rename"), icon: jsx(P.IconEditOutline16, {}) },
+        row.archived
+          ? { id: "unarchive", label: t("menu.unarchiveWorkspace"), icon: jsx(UnarchiveIcon, {}) }
+          : { id: "archive", label: t("menu.archiveWorkspace"), icon: jsx(P.IconArchiveOutline20, { size: 16 }) },
         { id: "delete", label: t("delete.workspace"), icon: jsx(P.IconTrashOutline16, {}), danger: true }
       ];
       const ownRow = jsxs("div", {
-        className: clsx(RowsCss.projectRow, menuOpen && RowsCss.menuOpen),
+        className: clsx(RowsCss.projectRow, menuOpen && RowsCss.menuOpen, row.archived && "dsham-archivedProjectRow"),
         role: "treeitem",
         "aria-expanded": row.expanded,
         onClick: onToggle,
@@ -593,9 +612,10 @@ window.__ModuleLoader__.load({
                 items: workspaceMenuItems,
                 onSelect: (id) => {
                   setMenuOpen(false);
-                  if (id !== "rename" && id !== "delete") return;
-                  if (id === "rename") actions.rename();
-                  else actions.delete();
+                  if (id === "rename") { actions.rename(); return; }
+                  if (id === "delete") { actions.delete(); return; }
+                  if (id === "archive" && row.workspaceId !== undefined) { onWorkspaceArchive?.(row.workspaceId); return; }
+                  if (id === "unarchive" && row.workspaceId !== undefined) { onWorkspaceUnarchive?.(row.workspaceId); }
                 },
                 portal: true,
                 closeOnPointerLeave: true,
@@ -812,7 +832,7 @@ window.__ModuleLoader__.load({
     }
 
     // ── 会话树 / 单列列表 / 搜索结果（归档感知派生）──────────────────────
-    function SessionTree({ useSessions, startSession, open, forkSession, workspaces, archivedSessionIds, filter, onRenameRequest, onDeleteRequest, onSessionRename, onSessionArchive, onSessionUnarchive, insertWorkspaceBefore, insertSessionBefore, orderBy, groupExpansion, setGroupExpanded, sessionOrderByAccount, sessionUpdatedAtByAccount, syncSessionOrderAccount, setSessionOrder, t }) {
+    function SessionTree({ useSessions, startSession, open, forkSession, workspaces, archivedSessionIds, archivedWorkspaceIds, filter, onRenameRequest, onDeleteRequest, onSessionRename, onSessionArchive, onSessionUnarchive, onWorkspaceArchive, onWorkspaceUnarchive, insertWorkspaceBefore, insertSessionBefore, orderBy, groupExpansion, setGroupExpanded, sessionOrderByAccount, sessionUpdatedAtByAccount, syncSessionOrderAccount, setSessionOrder, t }) {
       const list = useSessions((s) => s);
       const current = list.current;
       const [expandedSessionGroups, setExpandedSessionGroups] = React.useState([]);
@@ -864,10 +884,10 @@ window.__ModuleLoader__.load({
         });
       }, [sessionOrderByAccount, workspaces]);
       const orderedUngroupedSessionIds = React.useMemo(() => reconciledSessionOrder(ungroupedSessionIds, sessionOrderByAccount[""]), [sessionOrderByAccount, ungroupedSessionIds]);
-      const groups = React.useMemo(() => deriveGroups(list, orderedWorkspaces, archivedSessionIds, filter, {
+      const groups = React.useMemo(() => deriveGroups(list, orderedWorkspaces, archivedSessionIds, archivedWorkspaceIds, filter, {
         expandedGroups,
         ...(sessionOrderByAccount[""] === undefined ? {} : { ungroupedOrder: sessionOrderByAccount[""] })
-      }), [list, orderedWorkspaces, archivedSessionIds, filter, expandedGroups, sessionOrderByAccount]);
+      }), [list, orderedWorkspaces, archivedSessionIds, archivedWorkspaceIds, filter, expandedGroups, sessionOrderByAccount]);
       const now = Date.now();
       const commitSessionDrag = (activeDrag, over) => {
         if (sessionDropCommitted.current) return;
@@ -969,7 +989,9 @@ window.__ModuleLoader__.load({
                       actions: group.workspaceId === undefined ? undefined : {
                         rename: () => { if (group.workspaceId !== undefined) onRenameRequest(group.workspaceId, group.label); },
                         delete: () => { if (group.workspaceId !== undefined) onDeleteRequest(group.workspaceId, group.label); }
-                      }
+                      },
+                      onWorkspaceArchive,
+                      onWorkspaceUnarchive
                     }),
                     (expandedSessionGroups.includes(group.key) ? group.sessions : group.sessions.slice(0, COLLAPSED_SESSION_LIMIT)).map((node) => {
                       const sameGroupDrag = drag !== null && drag.accountKey === group.key;
@@ -1245,7 +1267,7 @@ window.__ModuleLoader__.load({
     }
 
     // ── 浏览区根组件 ───────────────────────────────────────────────────────
-    function WorkspaceBrowserReplacement({ wide, expandSidebar, useSessions, useWorkspaces, useStore, actions, startSession, open, renameSession, forkSession, renameWorkspace, deleteWorkspace, insertWorkspaceBefore, archiveSession, unarchiveSession, insertSessionBefore, createWorkspace, pickDirectory, searchSessions, searchResultLimit, t }) {
+    function WorkspaceBrowserReplacement({ wide, expandSidebar, useSessions, useWorkspaces, useStore, actions, startSession, open, renameSession, forkSession, renameWorkspace, deleteWorkspace, insertWorkspaceBefore, archiveSession, unarchiveSession, insertSessionBefore, createWorkspace, pickDirectory, searchSessions, searchResultLimit, fetchWorkspaceArchiveState, archiveWorkspace, unarchiveWorkspace, t }) {
       const workspaces = useWorkspaces((state) => state.items);
       const workspacePhase = useWorkspaces((state) => state.phase);
       const archivedSessionIds = useWorkspaces((state) => state.archivedSessionIds);
@@ -1253,11 +1275,22 @@ window.__ModuleLoader__.load({
       const orderBy = useStore((s) => s.orderBy);
       const showArchived = useStore((s) => s.showArchived);
       const showUnarchived = useStore((s) => s.showUnarchived);
+      const archivedWorkspaceIds = useStore((s) => s.archivedWorkspaceIds);
       // 稳定引用：让 SessionTree/FlatList/SearchResults 的 useMemo 依赖生效。
       const filter = React.useMemo(() => ({ showArchived, showUnarchived }), [showArchived, showUnarchived]);
       const groupExpansion = useStore((s) => s.groupExpansion);
       const sessionOrderByAccount = useStore((s) => s.sessionOrderByAccount);
       const sessionUpdatedAtByAccount = useStore((s) => s.sessionUpdatedAtByAccount);
+      // 工作区归档集合：挂载时拉取，工作区列表变化（含删除/重加/其他标签页）时重拉。
+      React.useEffect(() => {
+        let cancelled = false;
+        fetchWorkspaceArchiveState().then((ids) => {
+          if (!cancelled) actions.setArchivedWorkspaceIds(ids);
+        }).catch((reason) => {
+          console.warn("workspace archive state fetch failed:", reason);
+        });
+        return () => { cancelled = true; };
+      }, [fetchWorkspaceArchiveState, actions.setArchivedWorkspaceIds, workspaces]);
       React.useEffect(() => {
         if (workspacePhase !== "ready") return;
         actions.retainAccountKeys([
@@ -1381,6 +1414,20 @@ window.__ModuleLoader__.load({
       const onSessionUnarchive = (sessionId) => {
         unarchiveSession(sessionId).catch((reason) => {
           console.warn("session unarchive rejected:", reason);
+        });
+      };
+      const onWorkspaceArchive = (workspaceId) => {
+        archiveWorkspace(workspaceId).then((ids) => {
+          actions.setArchivedWorkspaceIds(ids);
+        }).catch((reason) => {
+          console.warn("workspace archive rejected:", reason);
+        });
+      };
+      const onWorkspaceUnarchive = (workspaceId) => {
+        unarchiveWorkspace(workspaceId).then((ids) => {
+          actions.setArchivedWorkspaceIds(ids);
+        }).catch((reason) => {
+          console.warn("workspace unarchive rejected:", reason);
         });
       };
       const [deleteTarget, setDeleteTarget] = React.useState(null);
@@ -1549,9 +1596,12 @@ window.__ModuleLoader__.load({
               onSessionRename,
               onSessionArchive,
               onSessionUnarchive,
+              onWorkspaceArchive,
+              onWorkspaceUnarchive,
               forkSession,
               workspaces,
               archivedSessionIds,
+              archivedWorkspaceIds,
               filter,
               groupExpansion,
               setGroupExpanded: actions.setGroupExpanded,
@@ -1737,6 +1787,8 @@ window.__ModuleLoader__.load({
       "filter.archived": "已归档",
       "filter.unarchived": "未归档",
       "menu.unarchiveSession": "取消归档",
+      "menu.archiveWorkspace": "归档工作区",
+      "menu.unarchiveWorkspace": "取消归档",
       "add.path.title": "添加工作区",
       "add.path.placeholder": "输入文件夹绝对路径…",
       "add.path.confirm": "添加"
@@ -1809,10 +1861,25 @@ window.__ModuleLoader__.load({
       "filter.archived": "Archived",
       "filter.unarchived": "Not archived",
       "menu.unarchiveSession": "Unarchive",
+      "menu.archiveWorkspace": "Archive workspace",
+      "menu.unarchiveWorkspace": "Unarchive",
       "add.path.title": "Add workspace",
       "add.path.placeholder": "Enter the absolute folder path…",
       "add.path.confirm": "Add"
     };
+
+    /** POST 一个工作区归档动作（archive/unarchive），返回响应体。 */
+    async function postWorkspaceAction(path, workspaceId) {
+      const response = await fetch(path, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-dsh-archive-manager": "1" },
+        body: JSON.stringify({ workspaceId })
+      });
+      if (!response.ok) throw new Error(`workspace action failed: HTTP ${response.status}`);
+      const body = await response.json();
+      if (body.ok !== true) throw new Error(typeof body.error === "string" ? body.error : "workspace action failed");
+      return body;
+    }
 
     // ── 注册 ───────────────────────────────────────────────────────────────
     const inject = ["slots", "sessions", "workspaces", "locale"];
@@ -1929,6 +1996,17 @@ window.__ModuleLoader__.load({
           const body = await response.json();
           if (body.ok !== true) throw new Error(typeof body.error === "string" ? body.error : "unarchive failed");
         },
+        fetchWorkspaceArchiveState: async () => {
+          const response = await fetch(STATE_URL, {
+            headers: { "x-dsh-archive-manager": "1" }
+          });
+          if (!response.ok) throw new Error(`workspace archive state: HTTP ${response.status}`);
+          const body = await response.json();
+          if (body.ok !== true) throw new Error(typeof body.error === "string" ? body.error : "failed to load workspace archive state");
+          return body.archivedWorkspaceIds;
+        },
+        archiveWorkspace: (workspaceId) => postWorkspaceAction(WORKSPACE_ARCHIVE_URL, workspaceId),
+        unarchiveWorkspace: (workspaceId) => postWorkspaceAction(WORKSPACE_UNARCHIVE_URL, workspaceId),
         insertSessionBefore: async (workspaceId, sessionId, beforeSessionId) => {
           await ctx.workspaces.insertSessionBefore(workspaceId, sessionId, beforeSessionId);
         },

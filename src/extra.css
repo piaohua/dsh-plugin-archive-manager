@@ -11,3 +11,8 @@
 .dsham-archivedResultTitle {
   opacity: 0.55;
 }
+
+/* 已归档工作区的整行置灰。 */
+.dsham-archivedProjectRow {
+  opacity: 0.55;
+}

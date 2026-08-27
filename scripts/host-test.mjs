@@ -4,11 +4,18 @@
 // apply()，验证：
 //   - 注册表补丁：unarchiveSession 幂等、走 setState 持久化、触发 domain/changed
 //   - 路由：仅 POST；缺自定义头/非回环 Host 被拒；body 校验；成功/幂等路径
+//   - 工作区归档：state/archive/unarchive 路由、幂等、文件持久化、跨“重启”保留
 //   - 卸载清理：路由注销、注册表补丁删除
 //
 // 运行：node scripts/host-test.mjs
 
+import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { apply } from "../lib/index.js";
+
+// 工作区归档状态文件写到临时 DSH_HOME，避免污染真实 ~/.dsh。
+process.env.DSH_HOME = mkdtempSync(join(tmpdir(), "dsham-host-test-"));
 
 // ---- 最小内存注册表（模拟 dsh-workspace 的公开/内部形状） ----
 function createFakeRegistry(initialArchived = []) {
@@ -218,12 +225,86 @@ await new Promise((resolve) => {
     resolve();
   });
 });
+
+// ---- 工作区级归档路由 ----
+const hdr = { "x-dsh-archive-manager": "1", host: "127.0.0.1:3080" };
+const stateHandler = ctx.__routes.get("/api/dsh-archive-manager/state");
+const wsArchive = ctx.__routes.get("/api/dsh-archive-manager/workspace/archive");
+const wsUnarchive = ctx.__routes.get("/api/dsh-archive-manager/workspace/unarchive");
+const stateFile = join(process.env.DSH_HOME, "storages", "dsh-plugin-archive-manager.json");
+
+async function call(routeHandler, { method = "POST", headers = {}, body = null } = {}) {
+  const res = makeResponse();
+  const p = routeHandler(makeRequest({ method, headers, body }), res);
+  if (p instanceof Promise) await p;
+  return res;
+}
+
+assert(stateHandler !== undefined, "state route registered");
+assert(wsArchive !== undefined, "workspace archive route registered");
+assert(wsUnarchive !== undefined, "workspace unarchive route registered");
+
+// 9) state 初始为空（GET，需带自定义头）
+{
+  const res = await call(stateHandler, { method: "GET", headers: hdr });
+  assert(res.status === 200, "state GET returns 200");
+  assert(JSON.stringify(parsePayload(res).archivedWorkspaceIds) === "[]", "state initially empty");
+}
+// 10) state GET 缺自定义头被拒
+{
+  const res = await call(stateHandler, { method: "GET", headers: { host: "127.0.0.1:3080" } });
+  assert(res.status === 403, "state GET without header rejected with 403");
+}
+// 11) 工作区归档：添加 + 幂等
+{
+  const res = await call(wsArchive, { headers: hdr, body: JSON.stringify({ workspaceId: "ws-1" }) });
+  assert(res.status === 200 && parsePayload(res).ok === true, "workspace archive returns ok");
+  assert(JSON.stringify(parsePayload(res).archivedWorkspaceIds) === '["ws-1"]', "workspace archived");
+  const again = await call(wsArchive, { headers: hdr, body: JSON.stringify({ workspaceId: "ws-1" }) });
+  assert(JSON.stringify(parsePayload(again).archivedWorkspaceIds) === '["ws-1"]', "workspace archive idempotent");
+}
+// 12) 缺 workspaceId → 400
+{
+  const res = await call(wsArchive, { headers: hdr, body: "{}" });
+  assert(res.status === 400, "missing workspaceId rejected with 400");
+}
+// 13) 持久化文件已写入
+{
+  assert(existsSync(stateFile), "state file persisted");
+  const raw = JSON.parse(readFileSync(stateFile, "utf8"));
+  assert(JSON.stringify(raw.archivedWorkspaceIds) === '["ws-1"]', "state file contains archived workspace");
+}
+// 14) 跨“重启”持久：新 ctx + apply 后 state 仍含 ws-1
+{
+  const ctx2 = createFakeCtx(createFakeRegistry([]));
+  apply(ctx2);
+  const stateHandler2 = ctx2.__routes.get("/api/dsh-archive-manager/state");
+  const res = await call(stateHandler2, { method: "GET", headers: hdr });
+  assert(JSON.stringify(parsePayload(res).archivedWorkspaceIds) === '["ws-1"]', "state survives restart");
+}
+// 15) 工作区取消归档：移除 + 幂等
+{
+  const res = await call(wsUnarchive, { headers: hdr, body: JSON.stringify({ workspaceId: "ws-1" }) });
+  assert(res.status === 200 && parsePayload(res).ok === true, "workspace unarchive returns ok");
+  assert(JSON.stringify(parsePayload(res).archivedWorkspaceIds) === "[]", "workspace unarchived");
+  const again = await call(wsUnarchive, { headers: hdr, body: JSON.stringify({ workspaceId: "ws-1" }) });
+  assert(JSON.stringify(parsePayload(again).archivedWorkspaceIds) === "[]", "workspace unarchive idempotent");
+}
+// 16) 文件已同步为空
+{
+  const raw = JSON.parse(readFileSync(stateFile, "utf8"));
+  assert(JSON.stringify(raw.archivedWorkspaceIds) === "[]", "state file empty after unarchive");
+}
+
 // 8) 清理：卸载后路由注销、补丁删除
 {
   ctx.__dispose();
   assert(!ctx.__routes.has(routePath), "route unregistered on dispose");
   assert(registry.unarchiveSession === undefined, "registry patch removed on dispose");
 }
+
+// 清理临时 DSH_HOME
+rmSync(process.env.DSH_HOME, { recursive: true, force: true });
 
 console.log(`\n[host-test] ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

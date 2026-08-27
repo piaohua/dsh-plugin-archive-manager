@@ -5,6 +5,7 @@
 - **原位显示已归档会话**：勾选后，已归档会话重新出现在工作区列表的**原位置**（DSH 底层保留工作区记账槽位），标题比未归档会话**更暗**。
 - **视图选项新增"筛选条件"组**：工作区视图选项菜单新增 **筛选条件** 组，含两个可**同时勾选**的项：**已归档** 与 **未归档**（默认勾选未归档）。勾选"已归档"即可看到已归档会话；不勾选"未归档"则只显示已归档会话。
 - **行菜单一键取消归档**：已归档会话的操作从"归档会话"变为"**取消归档**"（带专属图标），点击后持久化恢复会话。
+- **工作区级归档**：工作区行菜单新增"**归档工作区 / 取消归档**"——归档后整个工作区分组（含其全部会话）隐藏/置灰，受筛选条件控制；取消归档后工作区恢复原样，**各会话自身的归档状态保持不变**（两者相互独立）。
 
 English README: [README.en.md](./README.en.md)。
 
@@ -28,8 +29,19 @@ DSH 支持归档会话（归档后从所有分组视图消失），但官方界�
 
 | 半区 | 文件 | 职责 |
 | --- | --- | --- |
-| Host（进程端） | `lib/index.js` | 给 `ctx.workspaceRegistry` 补上官方缺失的 `unarchiveSession(sessionId)`（与官方 `archiveSession` 完全对称：幂等、持久化、走同一条 `domain/changed` → `host/archived-sessions-changed` 广播链路），并注册 exact HTTP 路由 `POST /api/dsh-archive-manager/unarchive` 供浏览器半区调用。 |
-| Browser（浏览器端） | `lib/client.js` | **遮蔽** `sidebar.workspaces` 槽位（优先级 -1，官方为 0；最低优先级渲染者胜出，这是框架官方支持的机制），用忠实复刻的工作区浏览区替换官方组件：头部 + 视图选项、搜索、分组/单列列表、拖拽排序、重命名/分叉/归档、工作区重命名/删除——并叠加筛选组、暗色标题与取消归档操作。 |
+| Host（进程端） | `lib/index.js` | 给 `ctx.workspaceRegistry` 补上官方缺失的 `unarchiveSession(sessionId)`（与官方 `archiveSession` 完全对称：幂等、持久化、走同一条 `domain/changed` → `host/archived-sessions-changed` 广播链路）；维护**工作区级归档状态**（`$DSH_HOME/storages/dsh-plugin-archive-manager.json`，DSH 本身没有工作区归档概念）；注册 4 个 exact HTTP 路由供浏览器半区调用。 |
+| Browser（浏览器端） | `lib/client.js` | **遮蔽** `sidebar.workspaces` 槽位（优先级 -1，官方为 0；最低优先级渲染者胜出，这是框架官方支持的机制），用忠实复刻的工作区浏览区替换官方组件：头部 + 视图选项、搜索、分组/单列列表、拖拽排序、重命名/分叉/归档、工作区重命名/删除——并叠加筛选组、暗色标题、会话/工作区取消归档操作。 |
+
+### HTTP 路由
+
+| 路由 | 方法 | 请求体 | 说明 |
+| --- | --- | --- | --- |
+| `/api/dsh-archive-manager/state` | GET / POST | — | 返回 `{ ok, archivedWorkspaceIds }`（工作区归档集合） |
+| `/api/dsh-archive-manager/unarchive` | POST | `{ sessionId }` | 会话取消归档，返回最新 `archivedSessionIds` |
+| `/api/dsh-archive-manager/workspace/archive` | POST | `{ workspaceId }` | 归档整个工作区（幂等），返回最新 `archivedWorkspaceIds` |
+| `/api/dsh-archive-manager/workspace/unarchive` | POST | `{ workspaceId }` | 取消归档工作区（幂等），返回最新 `archivedWorkspaceIds` |
+
+所有路由要求携带自定义头 `x-dsh-archive-manager: 1` 且 Host 为回环地址。
 
 ### 取消归档的数据流
 
@@ -40,6 +52,12 @@ DSH 支持归档会话（归档后从所有分组视图消失），但官方界�
 5. 客户端运行时更新 `archivedSessionIds`，浏览区自动重渲染——行恢复原色、菜单换回"归档会话"、筛选规则立即生效。
 
 因为变更走的是官方持久化链路，跨重启持久、跨标签页一致，无需自定义 RPC 协议或额外事件管道。
+
+### 工作区级归档
+
+- **归档工作区**：把该工作区 id 写入插件状态文件（幂等），客户端派生把整个分组（头 + 会话）隐藏；勾选"已归档"时该分组以暗色行出现。
+- **取消归档工作区**：从状态文件移除该 id，工作区恢复原样。**各会话自身的归档状态不受影响**（工作区归档与会话归档相互独立）。
+- 删除已归档的工作区：只删注册记录，状态文件里的 id 成为无害的孤儿（重新添加同一目录会得到新 id 的新工作区，不受影响）。
 
 ### 查看已归档会话的对话内容
 

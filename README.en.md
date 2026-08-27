@@ -5,6 +5,7 @@ A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) Web 
 - **View archived sessions in place** — archived sessions reappear in the workspace list at their original position (workspace accounting slots are preserved by DSH), with their titles dimmed compared to unarchived ones.
 - **Filter group in the view options** — the workspace view options menu gains a **Filter** group with two independently checkable items: **Archived** and **Not archived** (default: Not archived checked). Check *Archived* to see archived sessions; uncheck *Not archived* to see archived sessions only.
 - **Unarchive from the row menu** — for an archived session the row action becomes **Unarchive** (with a dedicated unarchive icon) instead of *Archive session*; clicking it restores the session durably.
+- **Workspace-level archive** — the workspace row menu gains **Archive workspace / Unarchive**: archiving hides the whole group (header + its sessions) per the filter; unarchiving restores the workspace while **each session keeps its own archive state** (the two are independent).
 
 > 中文说明见 [README.md](./README.md)。
 
@@ -30,8 +31,25 @@ Two halves, one npm package:
 
 | Half | File | What it does |
 | --- | --- | --- |
-| Host (node) | `lib/index.js` | Patches `ctx.workspaceRegistry` with the missing `unarchiveSession(sessionId)` (mirrors the official `archiveSession`: idempotent, durable, same `domain/changed` → `host/archived-sessions-changed` broadcast chain), and registers an exact HTTP route `POST /api/dsh-archive-manager/unarchive` for the browser half. |
-| Browser (web) | `lib/client.js` | **Shadows** the `sidebar.workspaces` slot (priority `-1` vs the official `0`; lowest priority renders — a framework-supported mechanism) with a faithful re-implementation of the workspace browsing region: section header + view options, search, grouped/flat lists, drag reorder, rename/fork/archive dialogs, workspace rename/delete — plus the Filter group, dimmed archived titles, and the Unarchive row action. |
+| Host (node) | `lib/index.js` | Patches `ctx.workspaceRegistry` with the missing `unarchiveSession(sessionId)` (mirrors the official `archiveSession`: idempotent, durable, same `domain/changed` → `host/archived-sessions-changed` broadcast chain); maintains the **workspace-level archive state** (`$DSH_HOME/storages/dsh-plugin-archive-manager.json` — DSH has no workspace-archive concept); registers 4 exact HTTP routes for the browser half. |
+| Browser (web) | `lib/client.js` | **Shadows** the `sidebar.workspaces` slot (priority `-1` vs the official `0`; lowest priority renders — a framework-supported mechanism) with a faithful re-implementation of the workspace browsing region: section header + view options, search, grouped/flat lists, drag reorder, rename/fork/archive dialogs, workspace rename/delete — plus the Filter group, dimmed archived titles, session/workspace Unarchive row actions. |
+
+### HTTP routes
+
+| Route | Method | Body | Purpose |
+| --- | --- | --- | --- |
+| `/api/dsh-archive-manager/state` | GET / POST | — | Returns `{ ok, archivedWorkspaceIds }` (workspace archive set) |
+| `/api/dsh-archive-manager/unarchive` | POST | `{ sessionId }` | Unarchives a session; returns the latest `archivedSessionIds` |
+| `/api/dsh-archive-manager/workspace/archive` | POST | `{ workspaceId }` | Archives a whole workspace (idempotent); returns the latest `archivedWorkspaceIds` |
+| `/api/dsh-archive-manager/workspace/unarchive` | POST | `{ workspaceId }` | Unarchives a workspace (idempotent); returns the latest `archivedWorkspaceIds` |
+
+All routes require the custom header `x-dsh-archive-manager: 1` and a loopback Host.
+
+### Workspace-level archive
+
+- **Archive workspace** — the workspace id is added to the plugin state file (idempotent); the client derivation hides the whole group (header + sessions). With *Archived* checked, the group reappears as a dimmed row.
+- **Unarchive workspace** — the id is removed from the state file and the workspace returns exactly as before. **Each session keeps its own archive state** (workspace archive and session archive are independent).
+- Deleting an archived workspace only removes the registration; the id left in the state file is a harmless orphan (re-adding the same directory creates a brand-new workspace with a new id, unaffected).
 
 ### The unarchive data flow
 
