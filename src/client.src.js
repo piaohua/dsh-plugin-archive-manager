@@ -350,7 +350,8 @@ window.__ModuleLoader__.load({
 
     function deriveGroups(list, workspaces, archivedSessionIds, archivedWorkspaceIds, filter, view) {
       const archived = new Set(archivedSessionIds);
-      const archivedWs = new Set(archivedWorkspaceIds);
+      // 防御：任何来源的坏数据（持久化损坏、旧版本写入、异常响应）都不能让整个浏览区崩溃。
+      const archivedWs = new Set(Array.isArray(archivedWorkspaceIds) ? archivedWorkspaceIds : []);
       const expandedGroups = new Set(view.expandedGroups);
       const descendants = runtime.indexSubagentDescendants(list.byId);
       const currentGroup = list.current === undefined ? undefined : workspaces.find((w) => w.sessionIds.includes(list.current))?.workspaceId ?? "";
@@ -469,7 +470,7 @@ window.__ModuleLoader__.load({
           setGroupBy: (draft, mode) => { draft.groupBy = mode; },
           setOrderBy: (draft, mode) => { draft.orderBy = mode; },
           setGroupExpanded: (draft, key, expanded) => { draft.groupExpansion[key] = expanded; },
-          setArchivedWorkspaceIds: (draft, ids) => { draft.archivedWorkspaceIds = ids; },
+          setArchivedWorkspaceIds: (draft, ids) => { draft.archivedWorkspaceIds = Array.isArray(ids) ? ids : []; },
           retainAccountKeys: (draft, workspaceKeys) => {
             const retained = new Set(workspaceKeys);
             draft.groupExpansion = Object.fromEntries(Object.entries(draft.groupExpansion).filter(([key]) => retained.has(key)));
@@ -2005,8 +2006,14 @@ window.__ModuleLoader__.load({
           if (body.ok !== true) throw new Error(typeof body.error === "string" ? body.error : "failed to load workspace archive state");
           return body.archivedWorkspaceIds;
         },
-        archiveWorkspace: (workspaceId) => postWorkspaceAction(WORKSPACE_ARCHIVE_URL, workspaceId),
-        unarchiveWorkspace: (workspaceId) => postWorkspaceAction(WORKSPACE_UNARCHIVE_URL, workspaceId),
+        archiveWorkspace: async (workspaceId) => {
+          const body = await postWorkspaceAction(WORKSPACE_ARCHIVE_URL, workspaceId);
+          return body.archivedWorkspaceIds;
+        },
+        unarchiveWorkspace: async (workspaceId) => {
+          const body = await postWorkspaceAction(WORKSPACE_UNARCHIVE_URL, workspaceId);
+          return body.archivedWorkspaceIds;
+        },
         insertSessionBefore: async (workspaceId, sessionId, beforeSessionId) => {
           await ctx.workspaces.insertSessionBefore(workspaceId, sessionId, beforeSessionId);
         },
